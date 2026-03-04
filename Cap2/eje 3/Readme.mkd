@@ -1,0 +1,167 @@
+# Punto 3 — Rediseño de la Tabla de Símbolos (Variable-Sized Hash Table)
+
+## 1. Introducción
+
+La implementación original de la tabla de símbolos en los programas de concordancia y cross-reference utiliza una tabla hash de tamaño fijo:
+
+```c
+#define NHASH 9997
+static Symbol *symtab[NHASH];
+```
+
+Este diseño impone un límite rígido en la cantidad de buckets disponibles. Aunque la resolución de colisiones se realiza mediante listas enlazadas, el número de buckets no puede crecer dinámicamente, lo que degrada el rendimiento cuando aumenta la cantidad de símbolos almacenados.
+
+El objetivo de este punto es rediseñar la tabla de símbolos para que no falle ni degrade significativamente su rendimiento cuando aumente el número de entradas.
+
+---
+
+## 2. Problema del Diseño Original
+
+Las limitaciones principales son:
+
+- Tamaño fijo definido en tiempo de compilación.
+- Factor de carga creciente sin posibilidad de expansión.
+- Mayor longitud promedio de listas por bucket.
+- Complejidad promedio que tiende a O(n) cuando el número de símbolos crece demasiado.
+
+Aunque el programa no necesariamente "falla" por capacidad, sí pierde eficiencia y escalabilidad.
+
+---
+
+## 3. Técnicas para Tablas Hash de Tamaño Variable
+
+Existen dos técnicas clásicas para permitir crecimiento dinámico:
+
+### 3.1 Chaining (Encadenamiento)
+
+Cada bucket contiene una lista enlazada de símbolos:
+
+```
+table[i] → Symbol → Symbol → Symbol
+```
+
+Características:
+
+- Cada símbolo se almacena en memoria dinámica.
+- Las colisiones se resuelven dentro del bucket.
+- La tabla puede crecer reallocando el arreglo de buckets.
+- Los nodos `Symbol` no necesitan moverse físicamente en memoria.
+
+Para redimensionar:
+
+1. Se crea un nuevo arreglo de buckets más grande.
+2. Se recorren los símbolos existentes.
+3. Se recalcula el índice hash.
+4. Se actualizan los punteros de bucket.
+
+Los nodos `Symbol` permanecen intactos.
+
+---
+
+### 3.2 Rehashing (Redimensionamiento Completo)
+
+El proceso es:
+
+1. Detectar que el factor de carga supera un umbral.
+2. Crear una nueva tabla más grande.
+3. Reinsertar todos los símbolos.
+4. Liberar la tabla anterior.
+
+Características:
+
+- Redistribución completa de entradas.
+- Recomputación del hash para todos los elementos.
+- Mayor complejidad estructural.
+- Más lógica de control (load factor, triggers de resize).
+
+---
+
+## 4. Impacto en el Programa de Cross-Reference
+
+El programa de cross-reference mantiene:
+
+- Una estructura `Symbol` con:
+  - El nombre del identificador.
+  - Lista enlazada de números de línea.
+- Recorridos directos sobre la tabla hash.
+
+### 4.1 Por qué Rehashing Complica el Diseño
+
+El rehashing:
+
+- Obliga a recorrer completamente la tabla en cada redimensionamiento.
+- Cambia globalmente la distribución de buckets.
+- Introduce lógica adicional acoplada a la estructura principal.
+- Aumenta el riesgo de errores de memoria.
+- Hace más compleja la garantía de consistencia durante la generación del reporte.
+
+Aunque funcionalmente correcto, incrementa el acoplamiento y la complejidad del sistema.
+
+### 4.2 Ventajas del Chaining para Este Caso
+
+El encadenamiento:
+
+- Mantiene estabilidad estructural de cada `Symbol`.
+- No altera las listas internas de líneas.
+- Minimiza cambios en la lógica del cross-reference.
+- Permite crecimiento dinámico con bajo impacto arquitectónico.
+- Reduce el riesgo de inconsistencias.
+
+Desde el punto de vista de diseño modular, el chaining desacopla la gestión de almacenamiento de la lógica semántica del programa.
+
+---
+
+## 5. Diseño Propuesto
+
+Se propone:
+
+- Reemplazar el arreglo estático por uno dinámico:
+  
+```c
+Symbol **symtab;
+size_t table_size;
+```
+
+- Implementar:
+  - Inicialización dinámica.
+  - Monitoreo de factor de carga.
+  - Redimensionamiento al superar un umbral (por ejemplo 0.75).
+  - Rehash de buckets únicamente (manteniendo nodos existentes).
+
+El proceso de resize:
+
+1. Duplicar el tamaño de la tabla.
+2. Crear nuevo arreglo de buckets.
+3. Recorrer símbolos actuales.
+4. Reasignar cada símbolo al nuevo índice.
+5. Liberar arreglo anterior.
+
+Complejidad amortizada esperada: O(1) por inserción.
+
+---
+
+## 6. Análisis de Complejidad
+
+| Operación | Antes | Después |
+|-----------|-------|----------|
+| Búsqueda  | O(1) promedio, O(n) peor caso | O(1) amortizado |
+| Inserción | O(1) promedio | O(1) amortizado |
+| Espacio   | Fijo | Dinámico |
+
+Con control adecuado del factor de carga, la longitud promedio de las listas se mantiene acotada.
+
+---
+
+## 7. Conclusión
+
+Para implementar una tabla hash de tamaño variable en el programa de concordancia y cross-reference, existen dos alternativas: chaining y rehashing.
+
+Ambas permiten crecimiento dinámico, pero:
+
+- Rehashing introduce mayor complejidad estructural.
+- Aumenta el acoplamiento con la lógica principal.
+- Complica la consistencia durante el procesamiento.
+
+El encadenamiento con arreglo dinámico de buckets resulta más limpio, modular y mantenible.
+
+Por tanto, la solución adoptada es una tabla hash dinámica con encadenamiento y redimensionamiento controlado por factor de carga.
